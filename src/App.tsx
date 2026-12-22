@@ -4,24 +4,46 @@ import { useViewerStore } from './store/useViewerStore';
 import { createSampleIfcBuffer } from './bim/sampleIfc';
 import { DropzoneOverlay } from './components/DropzoneOverlay';
 import { TopToolbar } from './components/TopToolbar';
+import { PropertiesPanel } from './components/PropertiesPanel';
 
 export function App() {
   const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<ViewerEngine | null>(null);
-  const { startLoading, setProgress, setReady, setError } = useViewerStore();
+  const {
+    startLoading,
+    setProgress,
+    setReady,
+    setError,
+    setSelectedElement,
+    setSelectedProperties,
+  } = useViewerStore();
+
+  const handleElementSelected = useCallback(
+    async (expressID: number | null) => {
+      setSelectedElement(expressID);
+      if (expressID === null) return;
+      const props = await engineRef.current?.getElementProperties(expressID);
+      setSelectedProperties(expressID, props ?? null);
+    },
+    [setSelectedElement, setSelectedProperties],
+  );
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    const engine = new ViewerEngine(container);
+    const engine = new ViewerEngine(container, {
+      onSelectElement: (expressID) => {
+        void handleElementSelected(expressID);
+      },
+    });
     engineRef.current = engine;
 
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [handleElementSelected]);
 
   const loadBuffer = useCallback(
     async (buffer: ArrayBuffer, fileName: string) => {
@@ -66,6 +88,11 @@ export function App() {
     engineRef.current?.fitToModel();
   }, []);
 
+  const handleClearSelection = useCallback(() => {
+    engineRef.current?.selectByExpressId(null);
+    setSelectedElement(null);
+  }, [setSelectedElement]);
+
   const handleViewportDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
   };
@@ -91,6 +118,8 @@ export function App() {
         onFitView={handleFitView}
         onLoadSample={handleLoadSample}
       />
+
+      <PropertiesPanel onClearSelection={handleClearSelection} />
 
       <DropzoneOverlay
         onFileSelected={handleFileSelected}

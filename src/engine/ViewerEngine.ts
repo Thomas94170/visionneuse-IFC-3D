@@ -1,11 +1,22 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { LoadProgress, ModelStats } from '../bim/types';
+import type {
+  IfcElementProperties,
+  LoadProgress,
+  ModelStats,
+  ModelUnits,
+  ParsedIfcMesh,
+} from '../bim/types';
 import { buildIfcModelGroup, disposeObject3D } from './IfcGeometryBuilder';
+import { SelectionManager } from './SelectionManager';
 import type { WorkerRequest, WorkerResponse } from './ifcWorker';
 
 export interface LoadCallbacks {
   onProgress: (progress: LoadProgress) => void;
+}
+
+export interface ViewerEngineOptions {
+  onSelectElement?: (expressID: number | null) => void;
 }
 
 export class ViewerEngine {
@@ -17,13 +28,19 @@ export class ViewerEngine {
   private readonly dirLight: THREE.DirectionalLight;
   private readonly gridHelper: THREE.GridHelper;
   private readonly resizeObserver: ResizeObserver;
+  private readonly selectionManager: SelectionManager;
 
   private modelGroup: THREE.Group | null = null;
   private worker: Worker | null = null;
+  private nextRequestId = 1;
+  private pendingPropertyRequests = new Map<
+    number,
+    (props: IfcElementProperties | null) => void
+  >();
   private animationFrameId: number | null = null;
   private disposed = false;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, options: ViewerEngineOptions = {}) {
     this.container = container;
 
     this.scene = new THREE.Scene();
@@ -54,7 +71,12 @@ export class ViewerEngine {
     this.controls.maxDistance = 500;
     this.controls.minDistance = 0.5;
 
-    // Éclairage
+    this.selectionManager = new SelectionManager(
+      this.renderer.domElement,
+      this.camera,
+      (expressID) => options.onSelectElement?.(expressID),
+    );
+
     const hemiLight = new THREE.HemisphereLight('#e2e8f0', '#334155', 0.85);
     this.scene.add(hemiLight);
 
@@ -95,27 +117,29 @@ export class ViewerEngine {
     this.renderer.setSize(width, height);
   }
 
+  private ensureWorker(): Worker {
+    if (this.worker) return this.worker;
+    const worker = new Worker(new URL('./ifcWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+    this.worker = worker;
+    return worker;
+  }
+
   public async loadIfcBuffer(
     buffer: ArrayBuffer,
     fileName: string,
     callbacks: LoadCallbacks,
   ): Promise<ModelStats> {
-    if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
-    }
-
-    const worker = new Worker(new URL('./ifcWorker.ts', import.meta.url), {
-      type: 'module',
-    });
-    this.worker = worker;
-
+    this.rejectPendingRequests();
+    const worker = this.ensureWorker();
     const wasmPath = `${window.location.origin}/wasm/`;
 
     const result = await new Promise<{
-      meshes: import('../bim/types').ParsedIfcMesh[];
+      meshes: ParsedIfcMesh[];
       elementCount: number;
       parseTimeMs: number;
+      units: ModelUnits;
     }>((resolve, reject) => {
       worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
         const msg = event.data;
@@ -130,7 +154,14 @@ export class ViewerEngine {
             meshes: msg.meshes,
             elementCount: msg.elementCount,
             parseTimeMs: msg.parseTimeMs,
+            units: msg.units,
           });
+        } else if (msg.type === 'properties') {
+          const resolver = this.pendingPropertyRequests.get(msg.requestId);
+          if (resolver) {
+            this.pendingPropertyRequests.delete(msg.requestId);
+            resolver(msg.properties);
+          }
         } else if (msg.type === 'error') {
           reject(new Error(msg.message));
         }
@@ -148,17 +179,13 @@ export class ViewerEngine {
       worker.postMessage(request, [buffer]);
     });
 
-    worker.terminate();
-    if (this.worker === worker) {
-      this.worker = null;
-    }
-
     if (this.disposed) {
       return {
         fileName,
         meshCount: 0,
         elementCount: 0,
         parseTimeMs: result.parseTimeMs,
+        units: result.units,
       };
     }
 
@@ -167,6 +194,8 @@ export class ViewerEngine {
       percent: 85,
       message: 'Construction de la scène 3D…',
     });
+
+    this.selectionManager.setModelGroup(null);
 
     if (this.modelGroup) {
       this.scene.remove(this.modelGroup);
@@ -177,6 +206,7 @@ export class ViewerEngine {
     const group = buildIfcModelGroup(result.meshes);
     this.modelGroup = group;
     this.scene.add(group);
+    this.selectionManager.setModelGroup(group);
 
     this.updateSceneBounds(group);
     this.fitToModel();
@@ -186,7 +216,36 @@ export class ViewerEngine {
       meshCount: result.meshes.length,
       elementCount: result.elementCount,
       parseTimeMs: result.parseTimeMs,
+      units: result.units,
     };
+  }
+
+  public getElementProperties(
+    expressID: number,
+  ): Promise<IfcElementProperties | null> {
+    if (!this.worker) return Promise.resolve(null);
+    const requestId = this.nextRequestId++;
+
+    return new Promise((resolve) => {
+      this.pendingPropertyRequests.set(requestId, resolve);
+      const request: WorkerRequest = {
+        type: 'getProperties',
+        requestId,
+        expressID,
+      };
+      this.worker?.postMessage(request);
+    });
+  }
+
+  public selectByExpressId(expressID: number | null): void {
+    this.selectionManager.select(expressID);
+  }
+
+  private rejectPendingRequests(): void {
+    for (const resolve of this.pendingPropertyRequests.values()) {
+      resolve(null);
+    }
+    this.pendingPropertyRequests.clear();
   }
 
   private updateSceneBounds(group: THREE.Group): void {
@@ -199,7 +258,6 @@ export class ViewerEngine {
 
     this.gridHelper.position.set(center.x, box.min.y - 0.01, center.z);
 
-    // Ajuste le frustum d'ombre sur l'emprise du bâtiment
     const shadowExtent = maxDim * 0.9;
     this.dirLight.position.set(
       center.x + maxDim * 1.1,
@@ -251,6 +309,8 @@ export class ViewerEngine {
       cancelAnimationFrame(this.animationFrameId);
     }
     this.resizeObserver.disconnect();
+    this.selectionManager.dispose();
+    this.rejectPendingRequests();
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;

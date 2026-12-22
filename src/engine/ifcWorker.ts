@@ -1,15 +1,27 @@
 import * as WebIFC from 'web-ifc';
-import type { ParsedIfcMesh } from '../bim/types';
+import type { IfcElementProperties, ModelUnits, ParsedIfcMesh } from '../bim/types';
+import {
+  buildPropertyIndex,
+  DEFAULT_MODEL_UNITS,
+  extractElementProperties,
+  extractModelUnits,
+  type PropertyIndex,
+} from '../bim/PropertyExtractor';
 
-export interface WorkerRequest {
-  type: 'load';
-  buffer: ArrayBuffer;
-  wasmPath: string;
-}
+export type WorkerRequest =
+  | { type: 'load'; buffer: ArrayBuffer; wasmPath: string }
+  | { type: 'getProperties'; requestId: number; expressID: number };
 
 export type WorkerResponse =
   | { type: 'progress'; percent: number; message: string }
-  | { type: 'meshes'; meshes: ParsedIfcMesh[]; elementCount: number; parseTimeMs: number }
+  | {
+      type: 'meshes';
+      meshes: ParsedIfcMesh[];
+      elementCount: number;
+      parseTimeMs: number;
+      units: ModelUnits;
+    }
+  | { type: 'properties'; requestId: number; properties: IfcElementProperties | null }
   | { type: 'error'; message: string };
 
 const workerScope = self as unknown as {
@@ -19,6 +31,9 @@ const workerScope = self as unknown as {
 
 const ifcApi = new WebIFC.IfcAPI();
 let initializedPath: string | null = null;
+let currentModelID: number | null = null;
+let currentUnits: ModelUnits = { ...DEFAULT_MODEL_UNITS };
+let currentPropertyIndex: PropertyIndex | null = null;
 
 async function ensureInit(wasmPath: string): Promise<void> {
   if (initializedPath === wasmPath) return;
@@ -27,12 +42,49 @@ async function ensureInit(wasmPath: string): Promise<void> {
   initializedPath = wasmPath;
 }
 
-workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
-  const { type, buffer, wasmPath } = event.data;
-  if (type !== 'load') return;
+function closeCurrentModel(): void {
+  if (currentModelID !== null) {
+    try {
+      ifcApi.CloseModel(currentModelID);
+    } catch {
+      // Modèle déjà fermé
+    }
+    currentModelID = null;
+    currentPropertyIndex = null;
+  }
+}
 
+workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
+  const msg = event.data;
+
+  if (msg.type === 'getProperties') {
+    if (currentModelID === null || !currentPropertyIndex) {
+      workerScope.postMessage({
+        type: 'properties',
+        requestId: msg.requestId,
+        properties: null,
+      });
+      return;
+    }
+    const properties = extractElementProperties(
+      ifcApi,
+      currentModelID,
+      msg.expressID,
+      currentUnits,
+      currentPropertyIndex,
+    );
+    workerScope.postMessage({
+      type: 'properties',
+      requestId: msg.requestId,
+      properties,
+    });
+    return;
+  }
+
+  if (msg.type !== 'load') return;
+
+  const { buffer, wasmPath } = msg;
   const t0 = performance.now();
-  let modelID: number | null = null;
 
   try {
     workerScope.postMessage({
@@ -42,6 +94,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     });
 
     await ensureInit(wasmPath);
+    closeCurrentModel();
 
     workerScope.postMessage({
       type: 'progress',
@@ -50,9 +103,13 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     });
 
     const data = new Uint8Array(buffer);
-    modelID = ifcApi.OpenModel(data, {
+    const modelID = ifcApi.OpenModel(data, {
       COORDINATE_TO_ORIGIN: true,
     });
+    currentModelID = modelID;
+
+    currentUnits = extractModelUnits(ifcApi, modelID);
+    currentPropertyIndex = buildPropertyIndex(ifcApi, modelID);
 
     const meshes: ParsedIfcMesh[] = [];
     const expressIds = new Set<number>();
@@ -73,7 +130,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
       for (let i = 0; i < size; i++) {
         const placed = placedGeometries.get(i);
-        const geometry = ifcApi.GetGeometry(modelID!, placed.geometryExpressID);
+        const geometry = ifcApi.GetGeometry(modelID, placed.geometryExpressID);
 
         const verts = ifcApi.GetVertexArray(
           geometry.GetVertexData(),
@@ -88,7 +145,6 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
         if (verts.length === 0 || indicesRaw.length === 0) continue;
 
-        // web-ifc stocke 6 floats par sommet : [x, y, z, nx, ny, nz]
         const vertexCount = verts.length / 6;
         const positions = new Float32Array(vertexCount * 3);
         const normals = new Float32Array(vertexCount * 3);
@@ -104,9 +160,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           normals[dst + 2] = verts[src + 5];
         }
 
-        // Copie dédiée pour transfert zero-copy hors du heap WASM
         const indices = new Uint32Array(indicesRaw);
-
         transferables.push(positions.buffer, normals.buffer, indices.buffer);
 
         meshes.push({
@@ -128,20 +182,14 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         meshes,
         elementCount: expressIds.size,
         parseTimeMs,
+        units: currentUnits,
       },
       transferables,
     );
   } catch (err) {
+    closeCurrentModel();
     const message =
       err instanceof Error ? err.message : 'Erreur inconnue lors du parsing IFC.';
     workerScope.postMessage({ type: 'error', message });
-  } finally {
-    if (modelID !== null) {
-      try {
-        ifcApi.CloseModel(modelID);
-      } catch {
-        // Modèle déjà fermé ou invalide
-      }
-    }
   }
 };

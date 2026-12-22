@@ -6,11 +6,51 @@ export interface LoadProgress {
   message: string;
 }
 
+export interface ModelUnits {
+  lengthFactorToMetres: number;
+  areaFactorToSqMetres: number;
+  volumeFactorToCubicMetres: number;
+  lengthSymbol: string;
+  areaSymbol: string;
+  volumeSymbol: string;
+}
+
 export interface ModelStats {
   fileName: string;
   meshCount: number;
   elementCount: number;
   parseTimeMs: number;
+  units: ModelUnits;
+}
+
+export interface IfcPropertyItem {
+  name: string;
+  value: string;
+}
+
+export interface IfcPropertySetGroup {
+  name: string;
+  properties: IfcPropertyItem[];
+}
+
+export interface IfcQuantitySummary {
+  areaSqM?: number;
+  volumeCubicM?: number;
+  lengthM?: number;
+  widthM?: number;
+  heightM?: number;
+}
+
+export interface IfcElementProperties {
+  expressID: number;
+  ifcType: string;
+  name: string;
+  globalId: string;
+  description?: string;
+  objectType?: string;
+  material?: string;
+  propertySets: IfcPropertySetGroup[];
+  quantities: IfcQuantitySummary;
 }
 
 /**
