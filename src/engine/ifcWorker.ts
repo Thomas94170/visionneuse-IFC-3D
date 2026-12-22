@@ -1,5 +1,10 @@
 import * as WebIFC from 'web-ifc';
-import type { IfcElementProperties, ModelUnits, ParsedIfcMesh } from '../bim/types';
+import type {
+  IfcElementProperties,
+  ModelUnits,
+  ParsedIfcMesh,
+  SpatialNode,
+} from '../bim/types';
 import {
   buildPropertyIndex,
   DEFAULT_MODEL_UNITS,
@@ -7,6 +12,7 @@ import {
   extractModelUnits,
   type PropertyIndex,
 } from '../bim/PropertyExtractor';
+import { extractSpatialTree } from '../bim/SpatialTree';
 
 export type WorkerRequest =
   | { type: 'load'; buffer: ArrayBuffer; wasmPath: string }
@@ -20,6 +26,7 @@ export type WorkerResponse =
       elementCount: number;
       parseTimeMs: number;
       units: ModelUnits;
+      spatialTree: SpatialNode | null;
     }
   | { type: 'properties'; requestId: number; properties: IfcElementProperties | null }
   | { type: 'error'; message: string };
@@ -174,6 +181,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       }
     });
 
+    const spatialTree = extractSpatialTree(ifcApi, modelID, expressIds);
     const parseTimeMs = Math.round(performance.now() - t0);
 
     workerScope.postMessage(
@@ -183,6 +191,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         elementCount: expressIds.size,
         parseTimeMs,
         units: currentUnits,
+        spatialTree,
       },
       transferables,
     );

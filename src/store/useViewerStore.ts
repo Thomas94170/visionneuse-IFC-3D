@@ -4,6 +4,7 @@ import type {
   LoadProgress,
   LoadStatus,
   ModelStats,
+  SpatialNode,
 } from '../bim/types';
 
 interface ViewerState {
@@ -11,6 +12,9 @@ interface ViewerState {
   progress: LoadProgress | null;
   error: string | null;
   stats: ModelStats | null;
+  spatialTree: SpatialNode | null;
+  allElementIds: number[];
+  hiddenExpressIds: Set<number>;
 
   selectedExpressId: number | null;
   selectedProperties: IfcElementProperties | null;
@@ -18,13 +22,16 @@ interface ViewerState {
 
   startLoading: (fileName: string) => void;
   setProgress: (progress: LoadProgress) => void;
-  setReady: (stats: ModelStats) => void;
+  setReady: (stats: ModelStats, spatialTree?: SpatialNode | null) => void;
   setError: (message: string) => void;
   setSelectedElement: (expressID: number | null) => void;
   setSelectedProperties: (
     expressID: number,
     properties: IfcElementProperties | null,
   ) => void;
+  toggleElementsVisibility: (elementIds: number[]) => void;
+  isolateElements: (elementIds: number[]) => void;
+  showAllElements: () => void;
   reset: () => void;
 }
 
@@ -33,6 +40,9 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
   progress: null,
   error: null,
   stats: null,
+  spatialTree: null,
+  allElementIds: [],
+  hiddenExpressIds: new Set<number>(),
   selectedExpressId: null,
   selectedProperties: null,
   isLoadingProperties: false,
@@ -42,6 +52,9 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
       status: 'loading',
       error: null,
       stats: null,
+      spatialTree: null,
+      allElementIds: [],
+      hiddenExpressIds: new Set<number>(),
       selectedExpressId: null,
       selectedProperties: null,
       isLoadingProperties: false,
@@ -54,10 +67,13 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
 
   setProgress: (progress) => set({ progress }),
 
-  setReady: (stats) =>
+  setReady: (stats, spatialTree = null) =>
     set({
       status: 'ready',
       stats,
+      spatialTree,
+      allElementIds: spatialTree?.elementIds ?? [],
+      hiddenExpressIds: new Set<number>(),
       error: null,
       selectedExpressId: null,
       selectedProperties: null,
@@ -84,12 +100,37 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
     }),
 
   setSelectedProperties: (expressID, properties) => {
-    // Ignore les réponses obsolètes si l'utilisateur a cliqué ailleurs entre-temps
     if (get().selectedExpressId !== expressID) return;
     set({
       selectedProperties: properties,
       isLoadingProperties: false,
     });
+  },
+
+  toggleElementsVisibility: (elementIds) => {
+    if (elementIds.length === 0) return;
+    const next = new Set(get().hiddenExpressIds);
+    const allHidden = elementIds.every((id) => next.has(id));
+    if (allHidden) {
+      for (const id of elementIds) next.delete(id);
+    } else {
+      for (const id of elementIds) next.add(id);
+    }
+    set({ hiddenExpressIds: next });
+  },
+
+  isolateElements: (elementIds) => {
+    const keep = new Set(elementIds);
+    const next = new Set<number>();
+    for (const id of get().allElementIds) {
+      if (!keep.has(id)) next.add(id);
+    }
+    set({ hiddenExpressIds: next });
+  },
+
+  showAllElements: () => {
+    if (get().hiddenExpressIds.size === 0) return;
+    set({ hiddenExpressIds: new Set<number>() });
   },
 
   reset: () =>
@@ -98,6 +139,9 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
       progress: null,
       error: null,
       stats: null,
+      spatialTree: null,
+      allElementIds: [],
+      hiddenExpressIds: new Set<number>(),
       selectedExpressId: null,
       selectedProperties: null,
       isLoadingProperties: false,
