@@ -4,15 +4,19 @@ import type {
   ModelUnits,
   ParsedIfcMesh,
   SpatialNode,
+  TradeGroupSummary,
+  TradeId,
 } from '../bim/types';
 import {
   buildPropertyIndex,
   DEFAULT_MODEL_UNITS,
   extractElementProperties,
   extractModelUnits,
+  readIfcScalar,
   type PropertyIndex,
 } from '../bim/PropertyExtractor';
 import { extractSpatialTree } from '../bim/SpatialTree';
+import { buildTradeGroups, classifyElementTrade } from '../bim/TradeClassifier';
 
 export type WorkerRequest =
   | { type: 'load'; buffer: ArrayBuffer; wasmPath: string }
@@ -27,6 +31,7 @@ export type WorkerResponse =
       parseTimeMs: number;
       units: ModelUnits;
       spatialTree: SpatialNode | null;
+      tradeGroups: TradeGroupSummary[];
     }
   | { type: 'properties'; requestId: number; properties: IfcElementProperties | null }
   | { type: 'error'; message: string };
@@ -182,6 +187,22 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     });
 
     const spatialTree = extractSpatialTree(ifcApi, modelID, expressIds);
+
+    const classifiedElements: Array<{ expressID: number; tradeId: TradeId }> = [];
+    for (const expressID of expressIds) {
+      const line = ifcApi.GetLine(modelID, expressID);
+      const ifcType = line
+        ? ifcApi.GetNameFromTypeCode(line.type)
+        : 'IFCELEMENT';
+      const tradeId = classifyElementTrade({
+        ifcType,
+        name: readIfcScalar(line?.Name),
+        objectType: readIfcScalar(line?.ObjectType),
+      });
+      classifiedElements.push({ expressID, tradeId });
+    }
+    const tradeGroups = buildTradeGroups(classifiedElements);
+
     const parseTimeMs = Math.round(performance.now() - t0);
 
     workerScope.postMessage(
@@ -192,6 +213,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         parseTimeMs,
         units: currentUnits,
         spatialTree,
+        tradeGroups,
       },
       transferables,
     );

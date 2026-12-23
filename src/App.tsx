@@ -6,6 +6,7 @@ import { DropzoneOverlay } from './components/DropzoneOverlay';
 import { TopToolbar } from './components/TopToolbar';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { SpatialTreePanel } from './components/SpatialTreePanel';
+import { TradeFilterBar } from './components/TradeFilterBar';
 
 export function App() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -58,14 +59,14 @@ export function App() {
 
       startLoading(fileName);
       try {
-        const { stats, spatialTree } = await engine.loadIfcBuffer(
+        const { stats, spatialTree, tradeGroups } = await engine.loadIfcBuffer(
           buffer,
           fileName,
           {
             onProgress: setProgress,
           },
         );
-        setReady(stats, spatialTree);
+        setReady(stats, spatialTree, tradeGroups);
       } catch (err) {
         const message =
           err instanceof Error
@@ -140,6 +141,8 @@ export function App() {
       <SpatialTreePanel onSelectFromTree={handleSelectFromTree} />
 
       <PropertiesPanel onClearSelection={handleClearSelection} />
+
+      <TradeFilterBar />
 
       <DropzoneOverlay
         onFileSelected={handleFileSelected}
