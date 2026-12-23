@@ -7,6 +7,7 @@ import type {
   ModelUnits,
   ParsedIfcMesh,
   SpatialNode,
+  TradeGroupSummary,
 } from '../bim/types';
 import { buildIfcModelGroup, disposeObject3D } from './IfcGeometryBuilder';
 import { SelectionManager } from './SelectionManager';
@@ -132,7 +133,11 @@ export class ViewerEngine {
     buffer: ArrayBuffer,
     fileName: string,
     callbacks: LoadCallbacks,
-  ): Promise<{ stats: ModelStats; spatialTree: SpatialNode | null }> {
+  ): Promise<{
+    stats: ModelStats;
+    spatialTree: SpatialNode | null;
+    tradeGroups: TradeGroupSummary[];
+  }> {
     this.rejectPendingRequests();
     const worker = this.ensureWorker();
     const wasmPath = `${window.location.origin}/wasm/`;
@@ -143,6 +148,7 @@ export class ViewerEngine {
       parseTimeMs: number;
       units: ModelUnits;
       spatialTree: SpatialNode | null;
+      tradeGroups: TradeGroupSummary[];
     }>((resolve, reject) => {
       worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
         const msg = event.data;
@@ -159,6 +165,7 @@ export class ViewerEngine {
             parseTimeMs: msg.parseTimeMs,
             units: msg.units,
             spatialTree: msg.spatialTree,
+            tradeGroups: msg.tradeGroups,
           });
         } else if (msg.type === 'properties') {
           const resolver = this.pendingPropertyRequests.get(msg.requestId);
@@ -193,6 +200,7 @@ export class ViewerEngine {
           units: result.units,
         },
         spatialTree: null,
+        tradeGroups: [],
       };
     }
 
@@ -242,6 +250,7 @@ export class ViewerEngine {
         units: result.units,
       },
       spatialTree: result.spatialTree,
+      tradeGroups: result.tradeGroups,
     };
   }
 

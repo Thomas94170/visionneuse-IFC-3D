@@ -15,6 +15,21 @@ export interface ModelUnits {
   volumeSymbol: string;
 }
 
+export type TradeId =
+  | 'gros-oeuvre'
+  | 'menuiseries'
+  | 'plomberie-cvc'
+  | 'electricite'
+  | 'peinture'
+  | 'autres';
+
+export interface TradeGroupSummary {
+  id: TradeId;
+  label: string;
+  color: string;
+  elementIds: number[];
+}
+
 export interface SpatialNode {
   expressID: number;
   ifcType: string;

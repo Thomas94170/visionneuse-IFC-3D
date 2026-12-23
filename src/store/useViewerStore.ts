@@ -5,6 +5,7 @@ import type {
   LoadStatus,
   ModelStats,
   SpatialNode,
+  TradeGroupSummary,
 } from '../bim/types';
 
 interface ViewerState {
@@ -13,6 +14,7 @@ interface ViewerState {
   error: string | null;
   stats: ModelStats | null;
   spatialTree: SpatialNode | null;
+  tradeGroups: TradeGroupSummary[];
   allElementIds: number[];
   hiddenExpressIds: Set<number>;
 
@@ -22,7 +24,11 @@ interface ViewerState {
 
   startLoading: (fileName: string) => void;
   setProgress: (progress: LoadProgress) => void;
-  setReady: (stats: ModelStats, spatialTree?: SpatialNode | null) => void;
+  setReady: (
+    stats: ModelStats,
+    spatialTree?: SpatialNode | null,
+    tradeGroups?: TradeGroupSummary[],
+  ) => void;
   setError: (message: string) => void;
   setSelectedElement: (expressID: number | null) => void;
   setSelectedProperties: (
@@ -41,6 +47,7 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
   error: null,
   stats: null,
   spatialTree: null,
+  tradeGroups: [],
   allElementIds: [],
   hiddenExpressIds: new Set<number>(),
   selectedExpressId: null,
@@ -53,6 +60,7 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
       error: null,
       stats: null,
       spatialTree: null,
+      tradeGroups: [],
       allElementIds: [],
       hiddenExpressIds: new Set<number>(),
       selectedExpressId: null,
@@ -67,12 +75,17 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
 
   setProgress: (progress) => set({ progress }),
 
-  setReady: (stats, spatialTree = null) =>
+  setReady: (stats, spatialTree = null, tradeGroups = []) => {
+    const idSet = new Set<number>(spatialTree?.elementIds ?? []);
+    for (const group of tradeGroups) {
+      for (const id of group.elementIds) idSet.add(id);
+    }
     set({
       status: 'ready',
       stats,
       spatialTree,
-      allElementIds: spatialTree?.elementIds ?? [],
+      tradeGroups,
+      allElementIds: Array.from(idSet),
       hiddenExpressIds: new Set<number>(),
       error: null,
       selectedExpressId: null,
@@ -83,7 +96,8 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
         percent: 100,
         message: 'Maquette prête',
       },
-    }),
+    });
+  },
 
   setError: (message) =>
     set({
@@ -140,6 +154,7 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
       error: null,
       stats: null,
       spatialTree: null,
+      tradeGroups: [],
       allElementIds: [],
       hiddenExpressIds: new Set<number>(),
       selectedExpressId: null,
