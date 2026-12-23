@@ -6,6 +6,7 @@ import type {
   ModelStats,
   ModelUnits,
   ParsedIfcMesh,
+  SpatialNode,
 } from '../bim/types';
 import { buildIfcModelGroup, disposeObject3D } from './IfcGeometryBuilder';
 import { SelectionManager } from './SelectionManager';
@@ -31,6 +32,7 @@ export class ViewerEngine {
   private readonly selectionManager: SelectionManager;
 
   private modelGroup: THREE.Group | null = null;
+  private meshesByExpressId = new Map<number, THREE.Mesh[]>();
   private worker: Worker | null = null;
   private nextRequestId = 1;
   private pendingPropertyRequests = new Map<
@@ -130,7 +132,7 @@ export class ViewerEngine {
     buffer: ArrayBuffer,
     fileName: string,
     callbacks: LoadCallbacks,
-  ): Promise<ModelStats> {
+  ): Promise<{ stats: ModelStats; spatialTree: SpatialNode | null }> {
     this.rejectPendingRequests();
     const worker = this.ensureWorker();
     const wasmPath = `${window.location.origin}/wasm/`;
@@ -140,6 +142,7 @@ export class ViewerEngine {
       elementCount: number;
       parseTimeMs: number;
       units: ModelUnits;
+      spatialTree: SpatialNode | null;
     }>((resolve, reject) => {
       worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
         const msg = event.data;
@@ -155,6 +158,7 @@ export class ViewerEngine {
             elementCount: msg.elementCount,
             parseTimeMs: msg.parseTimeMs,
             units: msg.units,
+            spatialTree: msg.spatialTree,
           });
         } else if (msg.type === 'properties') {
           const resolver = this.pendingPropertyRequests.get(msg.requestId);
@@ -181,11 +185,14 @@ export class ViewerEngine {
 
     if (this.disposed) {
       return {
-        fileName,
-        meshCount: 0,
-        elementCount: 0,
-        parseTimeMs: result.parseTimeMs,
-        units: result.units,
+        stats: {
+          fileName,
+          meshCount: 0,
+          elementCount: 0,
+          parseTimeMs: result.parseTimeMs,
+          units: result.units,
+        },
+        spatialTree: null,
       };
     }
 
@@ -196,6 +203,7 @@ export class ViewerEngine {
     });
 
     this.selectionManager.setModelGroup(null);
+    this.meshesByExpressId.clear();
 
     if (this.modelGroup) {
       this.scene.remove(this.modelGroup);
@@ -205,6 +213,20 @@ export class ViewerEngine {
 
     const group = buildIfcModelGroup(result.meshes);
     this.modelGroup = group;
+    group.traverse((child) => {
+      if (
+        child instanceof THREE.Mesh &&
+        typeof child.userData.expressID === 'number'
+      ) {
+        const id = child.userData.expressID as number;
+        const list = this.meshesByExpressId.get(id);
+        if (list) {
+          list.push(child);
+        } else {
+          this.meshesByExpressId.set(id, [child]);
+        }
+      }
+    });
     this.scene.add(group);
     this.selectionManager.setModelGroup(group);
 
@@ -212,12 +234,24 @@ export class ViewerEngine {
     this.fitToModel();
 
     return {
-      fileName,
-      meshCount: result.meshes.length,
-      elementCount: result.elementCount,
-      parseTimeMs: result.parseTimeMs,
-      units: result.units,
+      stats: {
+        fileName,
+        meshCount: result.meshes.length,
+        elementCount: result.elementCount,
+        parseTimeMs: result.parseTimeMs,
+        units: result.units,
+      },
+      spatialTree: result.spatialTree,
     };
+  }
+
+  public setHiddenExpressIds(hiddenIds: Set<number>): void {
+    for (const [expressID, meshes] of this.meshesByExpressId.entries()) {
+      const visible = !hiddenIds.has(expressID);
+      for (const mesh of meshes) {
+        mesh.visible = visible;
+      }
+    }
   }
 
   public getElementProperties(

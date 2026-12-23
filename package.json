@@ -10,6 +10,9 @@
     "test": "vitest run",
     "test:watch": "vitest"
   },
+  "browserslist": [
+    "defaults"
+  ],
   "dependencies": {
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",

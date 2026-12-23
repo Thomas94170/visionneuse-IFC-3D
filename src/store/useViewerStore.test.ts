@@ -85,4 +85,44 @@ describe('useViewerStore', () => {
     expect(useViewerStore.getState().selectedProperties?.name).toBe('Mur Nord');
     expect(useViewerStore.getState().isLoadingProperties).toBe(false);
   });
+
+  it('toggles visibility, isolates elements, and resets all visibility', () => {
+    useViewerStore.getState().setReady(
+      {
+        fileName: 'test.ifc',
+        meshCount: 3,
+        elementCount: 3,
+        parseTimeMs: 50,
+        units: DEFAULT_MODEL_UNITS,
+      },
+      {
+        expressID: 1,
+        ifcType: 'IFCPROJECT',
+        name: 'Projet',
+        hasGeometry: false,
+        children: [],
+        elementIds: [10, 20, 30],
+      },
+    );
+
+    // Masquer [10, 20]
+    useViewerStore.getState().toggleElementsVisibility([10, 20]);
+    expect(Array.from(useViewerStore.getState().hiddenExpressIds)).toEqual([
+      10, 20,
+    ]);
+
+    // Réafficher [10, 20]
+    useViewerStore.getState().toggleElementsVisibility([10, 20]);
+    expect(useViewerStore.getState().hiddenExpressIds.size).toBe(0);
+
+    // Isoler [20] -> masque 10 et 30
+    useViewerStore.getState().isolateElements([20]);
+    expect(Array.from(useViewerStore.getState().hiddenExpressIds)).toEqual([
+      10, 30,
+    ]);
+
+    // Tout réafficher
+    useViewerStore.getState().showAllElements();
+    expect(useViewerStore.getState().hiddenExpressIds.size).toBe(0);
+  });
 });

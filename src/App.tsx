@@ -5,11 +5,13 @@ import { createSampleIfcBuffer } from './bim/sampleIfc';
 import { DropzoneOverlay } from './components/DropzoneOverlay';
 import { TopToolbar } from './components/TopToolbar';
 import { PropertiesPanel } from './components/PropertiesPanel';
+import { SpatialTreePanel } from './components/SpatialTreePanel';
 
 export function App() {
   const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<ViewerEngine | null>(null);
   const {
+    hiddenExpressIds,
     startLoading,
     setProgress,
     setReady,
@@ -17,6 +19,10 @@ export function App() {
     setSelectedElement,
     setSelectedProperties,
   } = useViewerStore();
+
+  useEffect(() => {
+    engineRef.current?.setHiddenExpressIds(hiddenExpressIds);
+  }, [hiddenExpressIds]);
 
   const handleElementSelected = useCallback(
     async (expressID: number | null) => {
@@ -52,10 +58,14 @@ export function App() {
 
       startLoading(fileName);
       try {
-        const stats = await engine.loadIfcBuffer(buffer, fileName, {
-          onProgress: setProgress,
-        });
-        setReady(stats);
+        const { stats, spatialTree } = await engine.loadIfcBuffer(
+          buffer,
+          fileName,
+          {
+            onProgress: setProgress,
+          },
+        );
+        setReady(stats, spatialTree);
       } catch (err) {
         const message =
           err instanceof Error
@@ -93,6 +103,14 @@ export function App() {
     setSelectedElement(null);
   }, [setSelectedElement]);
 
+  const handleSelectFromTree = useCallback(
+    (expressID: number) => {
+      engineRef.current?.selectByExpressId(expressID);
+      void handleElementSelected(expressID);
+    },
+    [handleElementSelected],
+  );
+
   const handleViewportDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
   };
@@ -118,6 +136,8 @@ export function App() {
         onFitView={handleFitView}
         onLoadSample={handleLoadSample}
       />
+
+      <SpatialTreePanel onSelectFromTree={handleSelectFromTree} />
 
       <PropertiesPanel onClearSelection={handleClearSelection} />
 

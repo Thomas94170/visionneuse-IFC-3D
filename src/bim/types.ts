@@ -15,6 +15,16 @@ export interface ModelUnits {
   volumeSymbol: string;
 }
 
+export interface SpatialNode {
+  expressID: number;
+  ifcType: string;
+  name: string;
+  elevation?: number;
+  hasGeometry: boolean;
+  children: SpatialNode[];
+  elementIds: number[];
+}
+
 export interface ModelStats {
   fileName: string;
   meshCount: number;
